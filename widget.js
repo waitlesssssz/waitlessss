@@ -3,6 +3,13 @@
 // netlify/functions/chat.js для получения ответов от Gemini.
 
 (function () {
+  // Фото блюд: код -> название и файл. Это примеры, замените на своё меню.
+  var PHOTOS = {
+    cappuccino: { name: 'Капучино', src: '/images/cappuccino.jpg' },
+    syrniki: { name: 'Сырники', src: '/images/syrniki.jpg' },
+  };
+  var TAG = /\[фото:\s*([a-z0-9_-]+)\s*\]/gi;
+
   function init() {
     var btn = document.getElementById('chat-with-waiter');
     if (!btn) return;
@@ -28,12 +35,43 @@
     var input = win.querySelector('.wl-chat-input-row input');
     var sendBtn = win.querySelector('.wl-chat-input-row button');
 
+    function scrollDown() {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function addPhoto(msg, dish) {
+      var figure = document.createElement('figure');
+      figure.style.margin = '8px 0 0';
+      var img = document.createElement('img');
+      img.alt = dish.name;
+      img.style.cssText = 'display:block;width:100%;max-width:220px;border-radius:12px';
+      img.onload = scrollDown;
+      img.onerror = function () { figure.remove(); };
+      img.src = dish.src;
+      var caption = document.createElement('figcaption');
+      caption.textContent = dish.name;
+      figure.appendChild(img);
+      figure.appendChild(caption);
+      msg.appendChild(figure);
+    }
+
     function addMessage(role, text) {
       var msg = document.createElement('div');
       msg.className = 'wl-msg ' + (role === 'user' ? 'wl-msg-user' : 'wl-msg-assistant');
+      var codes = [];
+      if (role === 'assistant') {
+        text = text.replace(TAG, function (_, code) {
+          code = code.toLowerCase();
+          if (codes.indexOf(code) === -1) codes.push(code);
+          return '';
+        }).trim();
+      }
       msg.textContent = text;
+      codes.forEach(function (code) {
+        if (Object.prototype.hasOwnProperty.call(PHOTOS, code)) addPhoto(msg, PHOTOS[code]);
+      });
       messagesEl.appendChild(msg);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      scrollDown();
       return msg;
     }
 
@@ -54,7 +92,7 @@
 
     function sendMessage() {
       var text = input.value.trim();
-      if (!text) return;
+      if (!text || sendBtn.disabled) return;
       input.value = '';
       history.push({ role: 'user', text: text });
       addMessage('user', text);
