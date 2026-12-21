@@ -139,4 +139,146 @@ Wow фрикадельки томатные — 2990 ₸ [фото:d60]
 Bumble 0,4 л — 1990 ₸ [фото:d128]
 Fanta 0,5 л — 990 ₸ [фото:d129]
 Сок Da-Da яблоко — 590 ₸ [фото:d130]
-Coca-Cola 0
+Coca-Cola 0,5 л — 990 ₸ [фото:d131]
+Sprite 0,5 л — 990 ₸ [фото:d132]
+Боржоми — 1490 ₸ [фото:d133]
+Куриный суп-лапша — 1490 ₸ (без фото)
+Бутерброды с яйцом и луком — 790 ₸ (без фото)
+Бутерброды с лососем — 990 ₸ (без фото)
+Клаб сэндвич с индейкой и картофелем фри — 3390 ₸ (без фото)
+Котлеты из индейки — 2990 ₸ (без фото)
+Куриный стейк с овощами — 2990 ₸ (без фото)
+Гречетто с курицей — 2490 ₸ (без фото)
+Фетучини с курицей и грибами — 3290 ₸ (без фото)
+Булочка с корицей — 690 ₸ (без фото)
+Чизкейк соленая карамель — 1890 ₸ (без фото)
+Классический чизкейк — 1890 ₸ (без фото)
+Павлова — 1590 ₸ (без фото)
+Наполеон — 1890 ₸ (без фото)
+Чизкейк Орео в шоколаде — 2190 ₸ (без фото)
+Латте с протеином — 1990 ₸ (без фото)
+Латте мандариновый с блестками — 1790 ₸ (без фото)
+Матча латте — 1490 ₸ (без фото)
+Американо 0,2 л — 890 ₸ (без фото)
+Капучино 360 мл — 1390 ₸ (без фото)
+Чай с лимоном 0,3 л — 450 ₸ (без фото)
+Смородиновый чай 0,4 л — 890 ₸ (без фото)
+Лимонад малина-барбарис 0,4 л — 1590 ₸ (без фото)
+Лимонад малина-барбарис 1 л — 2990 ₸ (без фото)
+Мохито 0,4 л — 1590 ₸ (без фото)
+Молочный коктейль малина 0,4 л — 2190 ₸ (без фото)
+Молочный коктейль шоколад 0,4 л — 2190 ₸ (без фото)
+Coca-Cola стекло 0,25 л — 990 ₸ (без фото)`;
+
+// Цены берутся из меню выше, а не из ответа модели
+const PRICES = new Map(
+  [...SYSTEM_PROMPT.matchAll(/^(.+?) — (\d+) ₸/gm)].map((m) => [m[1].toLowerCase(), { name: m[1], price: Number(m[2]) }]),
+);
+
+async function sendToKitchen(order) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) throw new Error("Telegram variables are not set");
+
+  let total = 0;
+  const lines = order.items.map((item) => {
+    const dish = PRICES.get(String(item.name).toLowerCase());
+    const qty = Number(item.qty || 1);
+    if (!dish || !Number.isInteger(qty) || qty < 1 || qty > 20) throw new Error("Bad item: " + item.name);
+    total += dish.price * qty;
+    return `${dish.name} × ${qty} — ${dish.price * qty}`;
+  });
+  if (!lines.length || !order.table) throw new Error("Empty order");
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: `🔔 Новый заказ!\nСтол: ${String(order.table).slice(0, 20)}\n\n${lines.join("\n")}\n\nИтого: ${total}₸`,
+    }),
+  });
+  if (!res.ok) throw new Error("Telegram " + res.status + " " + (await res.text()));
+  return total;
+}
+
+export default async (req) => {
+  if (req.method !== "POST") {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return Response.json(
+      { error: "GEMINI_API_KEY is not set in Netlify environment variables" },
+      { status: 500 },
+    );
+  }
+
+  let messages;
+  try {
+    const body = await req.json();
+    messages = body.messages || [];
+  } catch (e) {
+    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  // Convert our simple {role, text} history into Gemini's format
+  const contents = messages.map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: m.text }],
+  }));
+
+  const model = "gemini-3.5-flash-lite";
+  const baseUrl = process.env.GOOGLE_GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+  const url = `${baseUrl}/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents,
+        generationConfig: { maxOutputTokens: 1024 },
+      }),
+    });
+
+    const raw = await response.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch (e) {
+      data = {};
+    }
+
+    if (!response.ok) {
+      console.error("Gemini API error", response.status, data.error?.message || "");
+      return Response.json(
+        { error: "ИИ-официант временно недоступен. Попробуйте ещё раз чуть позже." },
+        { status: 502 },
+      );
+    }
+
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    let reply =
+      parts.filter((p) => !p.thought).map((p) => p.text || "").join("") ||
+      "Извините, не получилось сформировать ответ. Попробуйте ещё раз.";
+
+    const match = reply.match(/<order>([\s\S]*?)<\/order>/);
+    reply = reply.replace(/<order>[\s\S]*?(<\/order>|$)/g, "").trim();
+    if (match) {
+      try {
+        const total = await sendToKitchen(JSON.parse(match[1]));
+        reply += `\n\n✅ Заказ отправлен на кухню. Итого: ${total}₸`;
+      } catch (e) {
+        console.error(e.message);
+        reply = "Не получилось отправить заказ на кухню. Пожалуйста, позовите официанта.";
+      }
+    }
+
+    return Response.json({ reply });
+  } catch (err) {
+    return Response.json({ error: "Server error: " + err.message }, { status: 500 });
+  }
+};
